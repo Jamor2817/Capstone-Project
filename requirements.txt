@@ -1,0 +1,14 @@
+# OSINT Cyber Range — Dependencies
+# Install: pip install -r requirements.txt
+
+# Core (always needed)
+flask>=3.0
+faker>=20.0
+requests>=2.31
+beautifulsoup4>=4.12
+colorama>=0.4.6
+
+# LLM Backends (install the one(s) you need)
+ollama>=0.3          # Local: pip install ollama
+# openai>=1.30       # OpenAI: pip install openai
+# anthropic>=0.30    # Anthropic: pip install anthropic

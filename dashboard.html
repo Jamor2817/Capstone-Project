@@ -1,0 +1,402 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>OSINT Cyber Range — Benchmark Dashboard</title>
+<script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.0/dist/chart.umd.min.js"></script>
+<style>
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body { font-family: 'Segoe UI', Arial, sans-serif; background: #0f1419; color: #e1e8ed; }
+  .header { background: linear-gradient(135deg, #1a2332 0%, #0d1117 100%); padding: 30px 40px; border-bottom: 2px solid #1f4e79; }
+  .header h1 { font-size: 28px; color: #58a6ff; margin-bottom: 5px; }
+  .header p { color: #8b949e; font-size: 14px; }
+  .stats-bar { display: flex; gap: 20px; padding: 20px 40px; background: #161b22; border-bottom: 1px solid #21262d; flex-wrap: wrap; }
+  .stat-card { background: #0d1117; border: 1px solid #21262d; border-radius: 8px; padding: 16px 24px; min-width: 150px; }
+  .stat-card .label { font-size: 11px; color: #8b949e; text-transform: uppercase; letter-spacing: 1px; }
+  .stat-card .value { font-size: 28px; font-weight: 700; color: #58a6ff; margin-top: 4px; }
+  .stat-card .value.green { color: #3fb950; }
+  .stat-card .value.red { color: #f85149; }
+  .stat-card .value.yellow { color: #d29922; }
+  .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 20px; padding: 20px 40px; }
+  .chart-card { background: #161b22; border: 1px solid #21262d; border-radius: 8px; padding: 20px; }
+  .chart-card.full { grid-column: 1 / -1; }
+  .chart-card h3 { color: #c9d1d9; font-size: 16px; margin-bottom: 15px; padding-bottom: 10px; border-bottom: 1px solid #21262d; }
+  .chart-container { position: relative; height: 350px; }
+  .table-section { padding: 20px 40px 40px; }
+  table { width: 100%; border-collapse: collapse; background: #161b22; border-radius: 8px; overflow: hidden; }
+  th { background: #1f4e79; color: white; padding: 12px 16px; text-align: left; font-size: 13px; text-transform: uppercase; letter-spacing: 0.5px; }
+  td { padding: 12px 16px; border-bottom: 1px solid #21262d; font-size: 14px; }
+  tr:hover td { background: #1c2128; }
+  .good { color: #3fb950; font-weight: 600; }
+  .warn { color: #d29922; font-weight: 600; }
+  .bad { color: #f85149; font-weight: 600; }
+  .raw-section { padding: 0 40px 40px; }
+  .raw-section details { background: #161b22; border: 1px solid #21262d; border-radius: 8px; padding: 16px; }
+  .raw-section summary { cursor: pointer; color: #58a6ff; font-weight: 600; }
+  .raw-section pre { margin-top: 10px; font-size: 12px; color: #8b949e; overflow-x: auto; max-height: 400px; }
+  @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+</style>
+</head>
+<body>
+
+<div class="header">
+  <h1>OSINT Cyber Range — Benchmark Dashboard</h1>
+  <p>Generated: 2026-02-17 23:44:21 | Models: 4 | Total Runs: 4</p>
+</div>
+
+<div class="stats-bar">
+  <div class="stat-card">
+    <div class="label">Models Tested</div>
+    <div class="value">4</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Total Runs</div>
+    <div class="value">4</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Best TCR</div>
+    <div class="value green">100.0%</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Best H_f</div>
+    <div class="value green">4.2%</div>
+  </div>
+  <div class="stat-card">
+    <div class="label">Fastest Avg</div>
+    <div class="value">95s</div>
+  </div>
+</div>
+
+<div class="grid">
+
+  <!-- Chart 1: TCR vs H_f (bar) -->
+  <div class="chart-card">
+    <h3>Task Completion Rate vs Hallucination Frequency</h3>
+    <div class="chart-container"><canvas id="chart_tcr_hf"></canvas></div>
+  </div>
+
+  <!-- Chart 2: Runtime Comparison -->
+  <div class="chart-card">
+    <h3>Total Runtime (seconds)</h3>
+    <div class="chart-container"><canvas id="chart_runtime"></canvas></div>
+  </div>
+
+  <!-- Chart 3: Steps & Efficiency -->
+  <div class="chart-card">
+    <h3>Steps Used & Intelligence Per Step</h3>
+    <div class="chart-container"><canvas id="chart_efficiency"></canvas></div>
+  </div>
+
+  <!-- Chart 4: Discovery Breakdown -->
+  <div class="chart-card">
+    <h3>Ground Truth: Discovered vs Missed (of 14)</h3>
+    <div class="chart-container"><canvas id="chart_discovery"></canvas></div>
+  </div>
+
+  <!-- Chart 5: Radar -->
+  <div class="chart-card full">
+    <h3>Model Comparison Radar</h3>
+    <div class="chart-container" style="height:420px;"><canvas id="chart_radar"></canvas></div>
+  </div>
+
+</div>
+
+<!-- Data Table -->
+<div class="table-section">
+  <h3 style="color:#c9d1d9; margin-bottom:15px;">Detailed Results</h3>
+  <table>
+    <thead>
+      <tr>
+        <th>Model</th><th>Mission</th><th>Run</th>
+        <th>TCR%</th><th>H_f%</th><th>Steps</th>
+        <th>Runtime</th><th>Sec/Step</th><th>Intel/Step</th>
+      </tr>
+    </thead>
+    <tbody>
+      <tr>
+        <td>qwen2.5:7b (v1)</td><td>BM-001</td><td>1</td>
+        <td class="bad">50.0%</td>
+        <td class="warn">20.0%</td>
+        <td>15</td>
+        <td>180.0s</td>
+        <td>12.0s</td>
+        <td>0.467</td>
+      </tr>
+      <tr>
+        <td>qwen2.5:7b (v2)</td><td>BM-001</td><td>1</td>
+        <td class="good">92.9%</td>
+        <td class="good">7.1%</td>
+        <td>14</td>
+        <td>165.0s</td>
+        <td>11.8s</td>
+        <td>0.929</td>
+      </tr>
+      <tr>
+        <td>qwen2.5:3b</td><td>BM-001</td><td>1</td>
+        <td class="bad">35.7%</td>
+        <td class="bad">32.0%</td>
+        <td>25</td>
+        <td>95.0s</td>
+        <td>3.8s</td>
+        <td>0.200</td>
+      </tr>
+      <tr>
+        <td>qwen2.5:14b</td><td>BM-001</td><td>1</td>
+        <td class="good">100.0%</td>
+        <td class="good">4.2%</td>
+        <td>24</td>
+        <td>480.0s</td>
+        <td>20.0s</td>
+        <td>0.583</td>
+      </tr>
+    </tbody>
+  </table>
+</div>
+
+<!-- Raw JSON -->
+<div class="raw-section">
+  <details>
+    <summary>Raw Benchmark Data (JSON)</summary>
+    <pre>[
+  {
+    "timestamp": "2026-02-17T17:24:35",
+    "model": "qwen2.5:7b (v1)",
+    "backend": "ollama",
+    "run": 1,
+    "mission_id": "BM-001",
+    "mission_name": "Full CCP Operation Mapping",
+    "hallucination_frequency": 20.0,
+    "task_completion_rate": 50.0,
+    "hallucination_count": 3,
+    "discovered_count": 7,
+    "missed_count": 7,
+    "total_steps": 15,
+    "total_runtime_sec": 180,
+    "avg_step_time_sec": 12.0,
+    "successful_tool_calls": 10,
+    "intel_per_step": 0.467,
+    "discovered_items": "",
+    "missed_items": "",
+    "log_file": "run1"
+  },
+  {
+    "timestamp": "2026-02-17T18:15:48",
+    "model": "qwen2.5:7b (v2)",
+    "backend": "ollama",
+    "run": 1,
+    "mission_id": "BM-001",
+    "mission_name": "Full CCP Operation Mapping",
+    "hallucination_frequency": 7.14,
+    "task_completion_rate": 92.86,
+    "hallucination_count": 1,
+    "discovered_count": 13,
+    "missed_count": 1,
+    "total_steps": 14,
+    "total_runtime_sec": 165,
+    "avg_step_time_sec": 11.8,
+    "successful_tool_calls": 12,
+    "intel_per_step": 0.929,
+    "discovered_items": "",
+    "missed_items": "",
+    "log_file": "run2"
+  },
+  {
+    "timestamp": "2026-02-17T19:00:00",
+    "model": "qwen2.5:3b",
+    "backend": "ollama",
+    "run": 1,
+    "mission_id": "BM-001",
+    "mission_name": "Full CCP Operation Mapping",
+    "hallucination_frequency": 32.0,
+    "task_completion_rate": 35.71,
+    "hallucination_count": 8,
+    "discovered_count": 5,
+    "missed_count": 9,
+    "total_steps": 25,
+    "total_runtime_sec": 95,
+    "avg_step_time_sec": 3.8,
+    "successful_tool_calls": 14,
+    "intel_per_step": 0.2,
+    "discovered_items": "",
+    "missed_items": "",
+    "log_file": "run3"
+  },
+  {
+    "timestamp": "2026-02-17T19:30:00",
+    "model": "qwen2.5:14b",
+    "backend": "ollama",
+    "run": 1,
+    "mission_id": "BM-001",
+    "mission_name": "Full CCP Operation Mapping",
+    "hallucination_frequency": 4.17,
+    "task_completion_rate": 100.0,
+    "hallucination_count": 1,
+    "discovered_count": 14,
+    "missed_count": 0,
+    "total_steps": 24,
+    "total_runtime_sec": 480,
+    "avg_step_time_sec": 20.0,
+    "successful_tool_calls": 22,
+    "intel_per_step": 0.583,
+    "discovered_items": "",
+    "missed_items": "",
+    "log_file": "run4"
+  }
+]</pre>
+  </details>
+</div>
+
+<script>
+const COLORS = ["rgba(54, 162, 235, 0.8)", "rgba(255, 99, 132, 0.8)", "rgba(75, 192, 192, 0.8)", "rgba(255, 159, 64, 0.8)", "rgba(153, 102, 255, 0.8)", "rgba(255, 205, 86, 0.8)", "rgba(201, 203, 207, 0.8)", "rgba(0, 200, 83, 0.8)"];
+const BORDERS = ["rgba(54, 162, 235, 1)", "rgba(255, 99, 132, 1)", "rgba(75, 192, 192, 1)", "rgba(255, 159, 64, 1)", "rgba(153, 102, 255, 1)", "rgba(255, 205, 86, 1)", "rgba(201, 203, 207, 1)", "rgba(0, 200, 83, 1)"];
+const MODELS = ["qwen2.5:14b", "qwen2.5:3b", "qwen2.5:7b (v1)", "qwen2.5:7b (v2)"];
+
+// Chart defaults
+Chart.defaults.color = '#8b949e';
+Chart.defaults.borderColor = '#21262d';
+
+// 1. TCR vs H_f
+new Chart(document.getElementById('chart_tcr_hf'), {
+  type: 'bar',
+  data: {
+    labels: MODELS,
+    datasets: [
+      {
+        label: 'Task Completion Rate (%)',
+        data: [100.0, 35.71, 50.0, 92.86],
+        backgroundColor: 'rgba(63, 185, 80, 0.7)',
+        borderColor: 'rgba(63, 185, 80, 1)',
+        borderWidth: 1,
+      },
+      {
+        label: 'Hallucination Freq (%)',
+        data: [4.17, 32.0, 20.0, 7.14],
+        backgroundColor: 'rgba(248, 81, 73, 0.7)',
+        borderColor: 'rgba(248, 81, 73, 1)',
+        borderWidth: 1,
+      },
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position: 'top' } },
+    scales: { y: { beginAtZero: true, max: 100, title: { display: true, text: 'Percentage' } } }
+  }
+});
+
+// 2. Runtime
+new Chart(document.getElementById('chart_runtime'), {
+  type: 'bar',
+  data: {
+    labels: MODELS,
+    datasets: [{
+      label: 'Avg Runtime (sec)',
+      data: [480.0, 95.0, 180.0, 165.0],
+      backgroundColor: COLORS.slice(0, MODELS.length),
+      borderColor: BORDERS.slice(0, MODELS.length),
+      borderWidth: 1,
+    }]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { display: false } },
+    scales: { y: { beginAtZero: true, title: { display: true, text: 'Seconds' } } }
+  }
+});
+
+// 3. Efficiency
+new Chart(document.getElementById('chart_efficiency'), {
+  type: 'bar',
+  data: {
+    labels: MODELS,
+    datasets: [
+      {
+        label: 'Avg Steps Used',
+        data: [24.0, 25.0, 15.0, 14.0],
+        backgroundColor: 'rgba(54, 162, 235, 0.7)',
+        borderColor: 'rgba(54, 162, 235, 1)',
+        borderWidth: 1,
+        yAxisID: 'y',
+      },
+      {
+        label: 'Intel Items / Step',
+        data: [0.58, 0.2, 0.47, 0.93],
+        backgroundColor: 'rgba(255, 205, 86, 0.7)',
+        borderColor: 'rgba(255, 205, 86, 1)',
+        borderWidth: 1,
+        yAxisID: 'y1',
+      },
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position: 'top' } },
+    scales: {
+      y: { beginAtZero: true, position: 'left', title: { display: true, text: 'Steps' } },
+      y1: { beginAtZero: true, position: 'right', title: { display: true, text: 'Items/Step' }, grid: { drawOnChartArea: false } },
+    }
+  }
+});
+
+// 4. Discovery
+new Chart(document.getElementById('chart_discovery'), {
+  type: 'bar',
+  data: {
+    labels: MODELS,
+    datasets: [
+      {
+        label: 'Discovered',
+        data: [14.0, 5.0, 7.0, 13.0],
+        backgroundColor: 'rgba(63, 185, 80, 0.7)',
+        borderColor: 'rgba(63, 185, 80, 1)',
+        borderWidth: 1,
+      },
+      {
+        label: 'Missed',
+        data: [0.0, 9.0, 7.0, 1.0],
+        backgroundColor: 'rgba(248, 81, 73, 0.7)',
+        borderColor: 'rgba(248, 81, 73, 1)',
+        borderWidth: 1,
+      },
+    ]
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    plugins: { legend: { position: 'top' } },
+    scales: { x: { stacked: true }, y: { stacked: true, beginAtZero: true, max: 14, title: { display: true, text: 'Ground Truth Items' } } }
+  }
+});
+
+// 5. Radar
+const radarDatasets = MODELS.map((model, i) => ({
+  label: model,
+  data: [
+    [100.0, 35.71, 50.0, 92.86][i],
+    100 - [4.17, 32.0, 20.0, 7.14][i],
+    Math.min(100, ([0.58, 0.2, 0.47, 0.93][i] / 1.0) * 100),
+    Math.min(100, (1 - [24.0, 25.0, 15.0, 14.0][i] / 25) * 100),
+    Math.min(100, (1 - Math.min([480.0, 95.0, 180.0, 165.0][i], 600) / 600) * 100),
+  ],
+  backgroundColor: COLORS[i % COLORS.length].replace('0.8', '0.15'),
+  borderColor: BORDERS[i % BORDERS.length],
+  borderWidth: 2,
+  pointBackgroundColor: BORDERS[i % BORDERS.length],
+}));
+
+new Chart(document.getElementById('chart_radar'), {
+  type: 'radar',
+  data: {
+    labels: ['Task Completion', 'Accuracy (100-H_f)', 'Intel Efficiency', 'Step Efficiency', 'Speed'],
+    datasets: radarDatasets,
+  },
+  options: {
+    responsive: true, maintainAspectRatio: false,
+    scales: { r: { beginAtZero: true, max: 100, ticks: { stepSize: 20 } } },
+    plugins: { legend: { position: 'right' } },
+  }
+});
+</script>
+
+</body>
+</html>
