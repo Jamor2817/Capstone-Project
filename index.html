@@ -1,0 +1,456 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>OSINT Live Tool — Intelligence Dashboard</title>
+    <style>
+        :root {
+            --bg-primary: #0a0e17;
+            --bg-secondary: #111827;
+            --bg-card: #1a2332;
+            --border: #2d3a4a;
+            --text-primary: #e2e8f0;
+            --text-secondary: #94a3b8;
+            --accent-blue: #3b82f6;
+            --accent-green: #10b981;
+            --accent-yellow: #f59e0b;
+            --accent-red: #ef4444;
+            --accent-purple: #8b5cf6;
+        }
+        * { margin: 0; padding: 0; box-sizing: border-box; }
+        body {
+            font-family: 'SF Mono', 'Fira Code', 'Consolas', monospace;
+            background: var(--bg-primary);
+            color: var(--text-primary);
+            min-height: 100vh;
+        }
+        .header {
+            background: var(--bg-secondary);
+            border-bottom: 1px solid var(--border);
+            padding: 16px 24px;
+            display: flex;
+            align-items: center;
+            justify-content: space-between;
+        }
+        .header h1 { font-size: 18px; color: var(--accent-blue); letter-spacing: 1px; }
+        .header .badge {
+            background: var(--accent-green); color: #000;
+            padding: 3px 10px; border-radius: 12px; font-size: 11px; font-weight: 700;
+        }
+        .container { max-width: 1400px; margin: 0 auto; padding: 24px; }
+        .mission-input {
+            background: var(--bg-card); border: 1px solid var(--border);
+            border-radius: 8px; padding: 20px; margin-bottom: 24px;
+        }
+        .mission-input label {
+            display: block; font-size: 12px; color: var(--text-secondary);
+            text-transform: uppercase; letter-spacing: 1px; margin-bottom: 8px;
+        }
+        .input-row { display: flex; gap: 12px; }
+        .mission-input input {
+            flex: 1; background: var(--bg-primary); border: 1px solid var(--border);
+            color: var(--text-primary); padding: 12px 16px; border-radius: 6px;
+            font-family: inherit; font-size: 14px;
+        }
+        .mission-input input:focus { outline: none; border-color: var(--accent-blue); }
+        .btn {
+            background: var(--accent-blue); color: white; border: none;
+            padding: 12px 24px; border-radius: 6px; cursor: pointer;
+            font-family: inherit; font-size: 14px; font-weight: 600; transition: opacity 0.2s;
+        }
+        .btn:hover { opacity: 0.9; }
+        .btn:disabled { opacity: 0.5; cursor: not-allowed; }
+        .grid { display: grid; grid-template-columns: 1fr 1fr; gap: 24px; }
+        @media (max-width: 900px) { .grid { grid-template-columns: 1fr; } }
+        .card {
+            background: var(--bg-card); border: 1px solid var(--border);
+            border-radius: 8px; overflow: hidden;
+        }
+        .card-header {
+            padding: 12px 16px; border-bottom: 1px solid var(--border);
+            font-size: 12px; color: var(--text-secondary); text-transform: uppercase;
+            letter-spacing: 1px; display: flex; justify-content: space-between; align-items: center;
+        }
+        .card-body { padding: 16px; max-height: 500px; overflow-y: auto; }
+        .card-body::-webkit-scrollbar { width: 6px; }
+        .card-body::-webkit-scrollbar-thumb { background: var(--border); border-radius: 3px; }
+        .feed-item {
+            padding: 8px 0; border-bottom: 1px solid rgba(45, 58, 74, 0.5);
+            font-size: 13px; line-height: 1.5;
+        }
+        .feed-item:last-child { border-bottom: none; }
+        .feed-item .timestamp { color: var(--text-secondary); font-size: 11px; }
+        .feed-item.reasoning { color: var(--accent-purple); }
+        .feed-item.action { color: var(--accent-yellow); }
+        .feed-item.result { color: var(--accent-green); }
+        .feed-item.error { color: var(--accent-red); }
+        .feed-item.hallucination { color: var(--accent-red); font-weight: 700; }
+        .metrics-grid {
+            display: grid; grid-template-columns: repeat(auto-fit, minmax(140px, 1fr)); gap: 12px;
+        }
+        .metric { background: var(--bg-primary); border-radius: 6px; padding: 12px; text-align: center; }
+        .metric .value { font-size: 24px; font-weight: 700; }
+        .metric .label { font-size: 11px; color: var(--text-secondary); margin-top: 4px; }
+        .metric.good .value { color: var(--accent-green); }
+        .metric.warn .value { color: var(--accent-yellow); }
+        .metric.bad .value { color: var(--accent-red); }
+        .report {
+            white-space: pre-wrap; font-size: 13px; line-height: 1.6; max-height: 600px; overflow-y: auto;
+        }
+        .report .verified { color: var(--accent-green); }
+        .report .likely { color: var(--accent-blue); }
+        .report .unverified { color: var(--accent-yellow); }
+        .report .flagged { color: var(--accent-red); font-weight: bold; }
+        .mission-list { list-style: none; }
+        .mission-list li {
+            padding: 10px 12px; border-bottom: 1px solid rgba(45, 58, 74, 0.5);
+            cursor: pointer; transition: background 0.2s; font-size: 13px;
+        }
+        .mission-list li:hover { background: rgba(59, 130, 246, 0.1); }
+        .mission-list .mission-meta { font-size: 11px; color: var(--text-secondary); margin-top: 4px; }
+        .status-dot {
+            display: inline-block; width: 8px; height: 8px; border-radius: 50%; margin-right: 6px;
+        }
+        .status-dot.active { background: var(--accent-green); animation: pulse 1.5s infinite; }
+        .status-dot.idle { background: var(--text-secondary); }
+        @keyframes pulse { 0%, 100% { opacity: 1; } 50% { opacity: 0.5; } }
+        .hidden { display: none; }
+        .full-width { grid-column: 1 / -1; }
+        .disclaimer {
+            background: rgba(245, 158, 11, 0.1); border: 1px solid rgba(245, 158, 11, 0.3);
+            border-radius: 6px; padding: 12px 16px; font-size: 12px;
+            color: var(--accent-yellow); margin-bottom: 24px;
+        }
+        .error-banner {
+            background: rgba(239, 68, 68, 0.15); border: 1px solid rgba(239, 68, 68, 0.4);
+            border-radius: 6px; padding: 12px 16px; font-size: 13px;
+            color: var(--accent-red); margin-bottom: 24px;
+        }
+    </style>
+</head>
+<body>
+    <div class="header">
+        <h1>🔍 OSINT LIVE TOOL</h1>
+        <div>
+            <span class="badge" id="backendBadge">{{ backend }} / {{ model }}</span>
+        </div>
+    </div>
+
+    <div class="container">
+        {% if backend_warning %}
+        <div class="error-banner" id="backendWarning">
+            ⚠ {{ backend_warning }}
+        </div>
+        {% endif %}
+
+        <div class="disclaimer">
+            ⚠ ETHICAL USE ONLY — This tool accesses publicly available information (open-source intelligence).
+            All data sources are legal and ethical. Findings should be independently verified.
+        </div>
+
+        <!-- Mission Input -->
+        <div class="mission-input">
+            <label>Research Directive</label>
+            <div class="input-row">
+                <input type="text" id="directive"
+                       placeholder="e.g., Investigate SinoTech Solutions Ltd and their corporate network..."
+                       onkeypress="if(event.key==='Enter') startMission()">
+                <button class="btn" id="startBtn" onclick="startMission()">▶ START MISSION</button>
+            </div>
+        </div>
+
+        <!-- Metrics Bar -->
+        <div class="card full-width" style="margin-bottom: 24px;">
+            <div class="card-header">
+                <span><span class="status-dot idle" id="statusDot"></span>Mission Metrics</span>
+                <span id="missionId">—</span>
+            </div>
+            <div class="card-body">
+                <div class="metrics-grid">
+                    <div class="metric" id="metricSteps"><div class="value">0</div><div class="label">Steps</div></div>
+                    <div class="metric" id="metricHallRate"><div class="value">—</div><div class="label">H_f Rate</div></div>
+                    <div class="metric" id="metricConfidence"><div class="value">—</div><div class="label">Confidence</div></div>
+                    <div class="metric" id="metricVerified"><div class="value">0</div><div class="label">Verified Claims</div></div>
+                    <div class="metric" id="metricFlagged"><div class="value">0</div><div class="label">Flagged Claims</div></div>
+                    <div class="metric" id="metricEvidence"><div class="value">0</div><div class="label">Evidence Items</div></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="grid">
+            <!-- Live Feed -->
+            <div class="card">
+                <div class="card-header">Live Agent Feed</div>
+                <div class="card-body" id="liveFeed">
+                    <div class="feed-item" style="color: var(--text-secondary);">
+                        Awaiting mission directive...
+                    </div>
+                </div>
+            </div>
+
+            <!-- Past Missions -->
+            <div class="card">
+                <div class="card-header"><span>Past Missions</span></div>
+                <div class="card-body">
+                    <ul class="mission-list">
+                        {% for m in past_missions %}
+                        <li onclick="loadMission('{{ m.id }}')">
+                            <div>{{ m.directive[:80] }}{% if m.directive|length > 80 %}...{% endif %}</div>
+                            <div class="mission-meta">
+                                {{ m.start_time[:16] }} |
+                                H_f: {{ m.metrics.get('hallucination_frequency_pct', '?') }}% |
+                                Conf: {{ m.verification.get('confidence_score', '?') }}%
+                            </div>
+                        </li>
+                        {% endfor %}
+                        {% if not past_missions %}
+                        <li style="cursor: default; color: var(--text-secondary);">No past missions yet.</li>
+                        {% endif %}
+                    </ul>
+                </div>
+            </div>
+        </div>
+
+        <!-- Full Report -->
+        <div class="card full-width hidden" id="reportCard" style="margin-top: 24px;">
+            <div class="card-header">
+                <span>Intelligence Report</span>
+                <button class="btn" onclick="copyReport()" style="padding: 4px 12px; font-size: 11px;">📋 Copy</button>
+            </div>
+            <div class="card-body">
+                <div class="report" id="reportContent"></div>
+            </div>
+        </div>
+    </div>
+
+    <script>
+        let currentMissionId = null;
+        let stepCount = 0;
+        let eventSource = null;
+
+        // ── Health check on page load ──
+        window.addEventListener('load', function() {
+            fetch('/api/health')
+                .then(r => r.json())
+                .then(data => {
+                    if (!data.backend_configured) {
+                        addFeedItem('⚠ Backend not configured: ' + (data.backend_error || 'Missing API key'), 'error');
+                    } else {
+                        addFeedItem('✅ Server ready. Backend: ' + data.backend + ' / ' + data.model, 'result');
+                        // Show available tools
+                        const tools = data.tools_available || {};
+                        const available = Object.entries(tools).filter(([k,v]) => v).map(([k]) => k);
+                        addFeedItem('🔧 Tools available: ' + available.join(', '), '');
+                    }
+                })
+                .catch(err => {
+                    addFeedItem('❌ Cannot reach server. Is it running?', 'error');
+                });
+        });
+
+        function startMission() {
+            const directive = document.getElementById('directive').value.trim();
+            if (!directive) {
+                addFeedItem('⚠ Please enter a research directive.', 'error');
+                return;
+            }
+
+            // Close any existing event stream
+            if (eventSource) {
+                eventSource.close();
+                eventSource = null;
+            }
+
+            document.getElementById('startBtn').disabled = true;
+            document.getElementById('statusDot').className = 'status-dot active';
+            document.getElementById('liveFeed').innerHTML = '';
+            document.getElementById('reportCard').classList.add('hidden');
+            stepCount = 0;
+
+            addFeedItem('🚀 Starting mission: ' + directive, 'action');
+
+            fetch('/api/start_mission', {
+                method: 'POST',
+                headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ directive: directive })
+            })
+            .then(function(response) {
+                // Check if response is OK before parsing JSON
+                if (!response.ok) {
+                    return response.json().then(function(errData) {
+                        throw new Error(errData.error || 'Server returned ' + response.status);
+                    }).catch(function(parseErr) {
+                        // If we can't parse JSON from the error response
+                        if (parseErr.message && !parseErr.message.includes('Server returned')) {
+                            throw new Error('Server returned ' + response.status + ' — check terminal for details');
+                        }
+                        throw parseErr;
+                    });
+                }
+                return response.json();
+            })
+            .then(function(data) {
+                if (data.error) {
+                    throw new Error(data.error);
+                }
+                currentMissionId = data.mission_id;
+                document.getElementById('missionId').textContent = data.mission_id;
+                addFeedItem('✅ Mission ' + data.mission_id + ' started. Connecting to event stream...', 'result');
+                listenForEvents(data.mission_id);
+            })
+            .catch(function(err) {
+                var errorMsg = err.message || String(err);
+
+                // Provide helpful messages for common errors
+                if (errorMsg.includes('Failed to fetch') || errorMsg.includes('NetworkError')) {
+                    errorMsg = 'Cannot connect to server. Make sure the Flask server is running (python main.py --web)';
+                } else if (errorMsg.includes('API_KEY')) {
+                    errorMsg = 'API key not configured. ' + errorMsg;
+                }
+
+                addFeedItem('❌ ' + errorMsg, 'error');
+                document.getElementById('startBtn').disabled = false;
+                document.getElementById('statusDot').className = 'status-dot idle';
+            });
+        }
+
+        function listenForEvents(missionId) {
+            eventSource = new EventSource('/api/mission_events/' + missionId);
+
+            eventSource.onmessage = function(event) {
+                try {
+                    var e = JSON.parse(event.data);
+                } catch (parseErr) {
+                    return;
+                }
+
+                switch(e.type) {
+                    case 'step':
+                        if (e.data && e.data.step) {
+                            stepCount = e.data.step;
+                            updateMetric('metricSteps', stepCount);
+                        }
+                        break;
+                    case 'reasoning':
+                        addFeedItem('💭 ' + (e.data.text || ''), 'reasoning');
+                        break;
+                    case 'action':
+                        var paramStr = '';
+                        try { paramStr = JSON.stringify(e.data.params || {}).substring(0, 80); } catch(x) {}
+                        addFeedItem('⚡ ' + (e.data.tool || '?') + '(' + paramStr + ')', 'action');
+                        break;
+                    case 'result':
+                        var icon = e.data.success ? '✅' : '❌';
+                        var snippet = (e.data.content_snippet || '').substring(0, 150);
+                        addFeedItem(icon + ' ' + (e.data.tool || '') + ': ' + snippet, 'result');
+                        break;
+                    case 'hallucination':
+                        addFeedItem('⚠ HALLUCINATION: ' + (e.data.type || '') + ' — ' + (e.data.reason || ''), 'hallucination');
+                        break;
+                    case 'leads':
+                        addFeedItem('📋 Leads presented to researcher (auto-investigating in web mode)', 'action');
+                        break;
+                    case 'verification':
+                        var v = e.data.verification || {};
+                        var m = e.data.metrics || {};
+                        var hf = m.hallucination_frequency_pct || 0;
+                        var cs = v.confidence_score || 0;
+                        updateMetric('metricHallRate', hf + '%', hf < 10 ? 'good' : hf < 30 ? 'warn' : 'bad');
+                        updateMetric('metricConfidence', cs + '%', cs > 70 ? 'good' : cs > 40 ? 'warn' : 'bad');
+                        updateMetric('metricVerified', v.verified || 0, 'good');
+                        updateMetric('metricFlagged', v.flagged || 0, (v.flagged || 0) > 0 ? 'bad' : 'good');
+                        updateMetric('metricEvidence', m.evidence_items_collected || 0);
+                        break;
+                    case 'report':
+                        showReport(e.data.report || '');
+                        break;
+                    case 'error':
+                        addFeedItem('❌ ' + (e.data.message || 'Unknown error'), 'error');
+                        break;
+                    case 'done':
+                        addFeedItem('✅ Mission complete.', 'result');
+                        document.getElementById('startBtn').disabled = false;
+                        document.getElementById('statusDot').className = 'status-dot idle';
+                        if (eventSource) { eventSource.close(); eventSource = null; }
+                        break;
+                    case 'heartbeat':
+                        // Silent — keeps connection alive
+                        break;
+                }
+            };
+
+            eventSource.onerror = function(err) {
+                addFeedItem('⚠ Event stream disconnected. Mission may still be running in background.', 'error');
+                document.getElementById('startBtn').disabled = false;
+                document.getElementById('statusDot').className = 'status-dot idle';
+                if (eventSource) { eventSource.close(); eventSource = null; }
+            };
+        }
+
+        function addFeedItem(text, type) {
+            var feed = document.getElementById('liveFeed');
+            var time = new Date().toLocaleTimeString();
+            var item = document.createElement('div');
+            item.className = 'feed-item ' + (type || '');
+            item.innerHTML = '<span class="timestamp">' + time + '</span> ' + escapeHtml(text);
+            feed.appendChild(item);
+            feed.scrollTop = feed.scrollHeight;
+        }
+
+        function updateMetric(id, value, className) {
+            var el = document.getElementById(id);
+            if (el) {
+                el.querySelector('.value').textContent = value;
+                if (className) el.className = 'metric ' + className;
+            }
+        }
+
+        function showReport(reportText) {
+            var card = document.getElementById('reportCard');
+            var content = document.getElementById('reportContent');
+            var html = escapeHtml(reportText);
+            html = html.replace(/\[✓ VERIFIED\]/g, '<span class="verified">[✓ VERIFIED]</span>');
+            html = html.replace(/\[~ LIKELY\]/g, '<span class="likely">[~ LIKELY]</span>');
+            html = html.replace(/\[\? UNVERIFIED\]/g, '<span class="unverified">[? UNVERIFIED]</span>');
+            html = html.replace(/\[⚠ FLAGGED\]/g, '<span class="flagged">[⚠ FLAGGED]</span>');
+            content.innerHTML = html;
+            card.classList.remove('hidden');
+        }
+
+        function loadMission(missionId) {
+            fetch('/api/mission/' + missionId)
+                .then(function(r) { return r.json(); })
+                .then(function(data) {
+                    if (data.tagged_report) showReport(data.tagged_report);
+                    else if (data.final_report) showReport(data.final_report);
+                    var v = data.verification || {};
+                    var m = data.metrics || {};
+                    updateMetric('metricHallRate', (m.hallucination_frequency_pct || 0) + '%');
+                    updateMetric('metricConfidence', (v.confidence_score || 0) + '%');
+                    updateMetric('metricVerified', v.verified || 0);
+                    updateMetric('metricFlagged', v.flagged || 0);
+                    updateMetric('metricEvidence', m.evidence_items_collected || 0);
+                    updateMetric('metricSteps', (data.actions || []).length);
+                    document.getElementById('missionId').textContent = missionId;
+                })
+                .catch(function(err) {
+                    addFeedItem('❌ Failed to load mission: ' + err.message, 'error');
+                });
+        }
+
+        function copyReport() {
+            var content = document.getElementById('reportContent').textContent;
+            navigator.clipboard.writeText(content).then(function() {
+                addFeedItem('📋 Report copied to clipboard.', 'result');
+            });
+        }
+
+        function escapeHtml(text) {
+            var div = document.createElement('div');
+            div.textContent = text;
+            return div.innerHTML;
+        }
+    </script>
+</body>
+</html>

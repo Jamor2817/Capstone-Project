@@ -1,14 +1,20 @@
-# OSINT Cyber Range — Dependencies
+# OSINT Live Tool — Dependencies
 # Install: pip install -r requirements.txt
 
-# Core (always needed)
+# ── Core (always needed) ──
 flask>=3.0
-faker>=20.0
 requests>=2.31
 beautifulsoup4>=4.12
 colorama>=0.4.6
 
-# LLM Backends (install the one(s) you need)
-ollama>=0.3          # Local: pip install ollama
-# openai>=1.30       # OpenAI: pip install openai
-# anthropic>=0.30    # Anthropic: pip install anthropic
+# ── LLM Backend (install the one you use) ──
+anthropic>=0.40        # Default backend (recommended)
+# openai>=1.30         # Alternative: pip install openai
+# ollama>=0.3          # Alternative: pip install ollama
+
+# ── Domain Intelligence ──
+python-whois>=0.9      # WHOIS lookups (no API key needed)
+
+# ── Optional (enhances functionality) ──
+# shodan>=1.30         # Shodan API: pip install shodan
+# praw>=7.7            # Reddit API wrapper (alternative to direct requests)

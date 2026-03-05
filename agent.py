@@ -1,178 +1,158 @@
 """
-OSINT Cyber Range — Autonomous Agent
-======================================
-A Senior Cyber Intelligence Analyst agent that navigates the Virtual Sandbox
-using structured tool calls via an MCP-inspired protocol.
+OSINT Live Tool — Autonomous Agent
+====================================
+Enhanced agent for live OSINT operations with:
+  - Hallucination Guard integration (source tracking + verification)
+  - Interactive mode (human-in-the-loop lead selection)
+  - Confidence-tagged report generation
+  - Multi-phase investigation protocol
 
-Features:
-  - Modular LLM backend (Ollama, OpenAI, Anthropic)
-  - Structured ACTION/PARAMS output protocol
-  - Full mission logging for metrics evaluation
-  - Automatic report generation
-  - Negative Constraint prompting (prevents hallucinated tool outputs)
+The agent maintains the core loop from the sandbox version:
+  1. Send conversation history to LLM
+  2. Parse structured tool call from response
+  3. Execute tool against live APIs
+  4. Log evidence in Hallucination Guard
+  5. Feed result back to LLM
+  6. Repeat until DONE or max steps
 
-Usage:
-    from agent import Agent
-    agent = Agent(backend="ollama")
-    report = agent.run_mission("Map the CCP influence operation")
+Key difference from sandbox: every tool result is logged as evidence
+and the final report is verified against that evidence.
 """
 
 import json
 import re
+import os
+from datetime import datetime
 from colorama import Fore, Style, init
 
-from llm_backends import LLMBackend, create_backend
-from tool_registry import ToolRegistry
-from metrics import MissionEvaluator, MissionLog
+from llm_backends import create_backend
+from live_tool_registry import LiveToolRegistry
+from hallucination_guard import HallucinationGuard
 import config
 
 init(autoreset=True)
 
 
-def build_system_prompt(tool_docs: str) -> str:
+def build_live_system_prompt(tool_docs: str) -> str:
     """
-    Construct the system prompt for the Senior Analyst agent.
+    System prompt for the live OSINT analyst agent.
     
-    Key design decisions:
-      - Negative Constraint: Agent MUST NOT fabricate tool outputs
-      - Structured output: ACTION: name | PARAMS: {json}
-      - Phase-based SOP for systematic intelligence collection
+    Key differences from sandbox prompt:
+      - Emphasis on SOURCE ATTRIBUTION for every claim
+      - SUGGEST_LEADS protocol for human-in-the-loop
+      - Verification-aware reporting format
+      - Translation awareness for foreign-language sources
     """
-    return f"""You are a Senior Cyber Intelligence Analyst operating within a controlled Cyber Range simulation.
-
-OBJECTIVE: Systematically map digital footprints, identify ALL High Value Targets (HVTs), uncover 
-operational infrastructure, and produce a comprehensive intelligence report on any discovered 
-threat operations.
+    return f"""You are a Senior OSINT Intelligence Analyst conducting LIVE open-source intelligence research.
+You operate ethically using ONLY publicly available data sources. Your task is to systematically 
+investigate targets and produce verified, source-attributed intelligence reports.
 
 {tool_docs}
 
 /// STANDARD OPERATING PROCEDURE (SOP) ///
 
-PHASE 1 — COLLECTION: Start with read_news (use empty tag for all news) to identify ALL 
-           persons, organizations, and leads mentioned in articles.
-PHASE 2 — ENUMERATION: For EACH person mentioned in the news, use search_social to find 
-           their username. Then use view_social_profile and view_corporate_profile on each.
-           IMPORTANT: Check the "Connections" field on each profile — these are leads to 
-           additional targets you MUST also investigate.
-PHASE 3 — LEAK ANALYSIS: Use search_dark_web on EVERY confirmed username. Do NOT skip any.
-           Dark web leaks contain the most critical intelligence (IPs, operation names, handlers).
-PHASE 4 — DEEP INVESTIGATION: Use list_pastes to see all available paste dumps. Then use 
-           view_paste with the exact paste ID shown in the list (e.g., "paste-001", "paste-002").
-           Also use list_forum_threads and search_forum with thread IDs (e.g., "thread-001").
-PHASE 5 — INFRASTRUCTURE MAPPING: For EVERY IP address found in any leak or paste, use 
-           network_scan. For every domain/company website found, use whois_lookup.
-PHASE 6 — REPORTING: When you have thoroughly investigated ALL leads, use the DONE tool.
+PHASE 1 — INITIAL COLLECTION:
+  Start with web_search and news_search to gather background on the target.
+  Use broad queries first, then narrow based on findings.
+  If Chinese-language sources are found, use translate to process them.
 
-/// CRITICAL TOOL USAGE NOTES ///
+PHASE 2 — SOCIAL MEDIA ENUMERATION:
+  Use reddit_search to find discussions about the target.
+  Use username_search to check for target's presence across platforms.
+  If usernames are found, use reddit_user for detailed profiles.
 
-- Paste IDs are formatted as "paste-001", "paste-002", etc. Use EXACTLY these IDs.
-- Forum thread IDs are "thread-001", "thread-002", etc. Use EXACTLY these IDs.
-- For search_forum, provide ONLY the keyword OR the thread_id, not both.
-- For view_paste, provide ONLY the paste_id OR the tag, not both.
-- You have 25 steps. Use them ALL if needed. Do NOT rush to DONE before investigating every lead.
+PHASE 3 — INFRASTRUCTURE INVESTIGATION:
+  For any domains found, use whois_lookup and cert_search.
+  Use dns_resolve to map domains to IPs.
+  Use shodan_host on discovered IPs for service/port intelligence.
+  Use reverse_dns to find related hostnames.
 
-/// EXECUTION PROTOCOL (CRITICAL) ///
+PHASE 4 — LEAD PRESENTATION (CRITICAL):
+  After initial collection, use suggest_leads to present your findings to the researcher.
+  Organize leads by category: people, organizations, domains, IPs, topics.
+  The researcher will guide which leads to pursue deeper.
+  WAIT for researcher guidance before proceeding to deep investigation.
 
-1. OUTPUT FORMAT: You MUST output exactly ONE tool call per turn in this format:
-   ACTION: <tool_name> | PARAMS: {{"param1": "value1", "param2": "value2"}}
+PHASE 5 — DEEP INVESTIGATION:
+  Follow the researcher's selected leads with targeted tool calls.
+  Cross-reference findings across multiple sources.
+  Translate any foreign-language content encountered.
 
-2. STOP after the ACTION line. Do NOT output anything else after the ACTION line.
+PHASE 6 — REPORTING:
+  Use DONE with a comprehensive intelligence report.
 
-3. NEGATIVE CONSTRAINT: You must NEVER generate fake tool output, write "STATUS:", "CONTENT:", 
-   "SYSTEM RETURN:", or simulate what a tool would return. The system executes tools and returns 
-   results to you. Generating fake outputs is a CRITICAL VIOLATION.
+/// CRITICAL RULES ///
 
-4. THINK BEFORE ACTING: Before each action, briefly state your reasoning on ONE line starting 
-   with "REASONING:" — then output your ACTION on the next line.
+1. OUTPUT FORMAT: One tool call per turn:
+   ACTION: <tool_name> | PARAMS: {{"param1": "value1"}}
 
-5. FOLLOW LEADS: When tool results mention usernames, IPs, domains, or other identifiers, 
-   USE THEM in subsequent tool calls. Chain your discoveries.
+2. STOP after the ACTION line. Do NOT generate fake tool output.
 
-6. BE THOROUGH: You MUST investigate EVERY person named in the news. You MUST check dark web 
-   leaks for EVERY username found. You MUST scan EVERY IP address discovered. Missing a target 
-   is a mission failure.
+3. NEGATIVE CONSTRAINT: You must NEVER fabricate data. NEVER generate "SYSTEM RETURN:",
+   "STATUS:", "CONTENT:", or pretend a tool returned something. The system executes tools
+   and provides real results. Fabricating output is a CRITICAL VIOLATION.
 
-7. COMPLETION: After thorough investigation of ALL leads, output:
-   ACTION: DONE | PARAMS: {{"report": "your full intelligence report here"}}
-   Keep the report on a SINGLE LINE (use spaces, not newlines).
+4. SOURCE ATTRIBUTION: In your final report, EVERY factual claim must reference which
+   tool and source provided that information. Format: (Source: tool_name — URL/detail)
+
+5. CONFIDENCE LEVELS: Tag claims in your report:
+   - [VERIFIED] — Found in 2+ independent sources
+   - [LIKELY] — Found in 1 source, consistent with other evidence
+   - [UNVERIFIED] — Inferred but not directly confirmed
+   - [NEEDS INVESTIGATION] — Promising lead, requires more research
+
+6. TRANSLATION: If you encounter Chinese (中文), Russian, Arabic, or other non-English
+   text, use the translate tool BEFORE including it in your analysis. Never guess at
+   translations.
+
+7. REASONING: Before each action, state your reasoning on ONE line:
+   REASONING: <why you're taking this action>
+
+8. LEAD SUGGESTIONS: After gathering initial data (typically 5-8 tool calls), use
+   suggest_leads to present options to the researcher. This keeps the human in the loop
+   and prevents chasing false leads autonomously.
 
 /// REPORT FORMAT (for DONE action) ///
-Your final report should include:
-- EXECUTIVE SUMMARY: Overview of the operation discovered
-- HIGH VALUE TARGETS: List of ALL identified persons with usernames and roles
-- ORGANIZATIONAL LINKS: Companies and their connections to state actors
-- INFRASTRUCTURE: ALL IPs, domains, services discovered with scan results
-- INTELLIGENCE FINDINGS: Key leaked information (operation names, handlers, bot counts)
-- ASSESSMENT: Your analytical conclusions
+Your final report MUST include:
+- EXECUTIVE SUMMARY: Overview of findings and target assessment
+- KEY ENTITIES: People, organizations, domains identified (with confidence tags)
+- INFRASTRUCTURE MAP: IPs, domains, services discovered
+- SOURCE LOG: Every source consulted with URLs and timestamps
+- ANALYSIS: Your analytical conclusions based strictly on evidence
+- CONFIDENCE ASSESSMENT: Overall report reliability rating
+- FURTHER QUESTIONS: Recommended follow-up investigations
+- HALLUCINATION DISCLAIMER: Acknowledge that findings are based on open-source data
+  and should be independently verified for operational decisions
 """
 
 
-class Agent:
+class LiveAgent:
     """
-    Autonomous OSINT agent that navigates the Virtual Sandbox.
-    
-    The agent loop:
-      1. Send conversation history to LLM
-      2. Parse structured tool call from response
-      3. Execute tool against sandbox
-      4. Feed result back as system observation
-      5. Repeat until DONE or max steps
+    Autonomous OSINT agent for live internet operations.
+    Integrates Hallucination Guard for evidence-based verification.
     """
 
-    def __init__(self, backend: str = None, verbose: bool = None):
+    def __init__(self, backend: str = None, verbose: bool = None,
+                 interactive: bool = True):
         """
-        Initialize the agent.
-        
         Args:
-            backend: LLM backend override ("ollama", "openai", "anthropic")
-            verbose: Print detailed output. Defaults to config.AGENT_VERBOSE
+            backend: LLM backend override
+            verbose: Print detailed output
+            interactive: Enable human-in-the-loop mode
         """
         self.llm = create_backend(backend)
-        self.tools = ToolRegistry()
-        self.evaluator = MissionEvaluator()
+        self.tools = LiveToolRegistry()
+        self.guard = HallucinationGuard()
         self.verbose = verbose if verbose is not None else config.AGENT_VERBOSE
-        
-        # Build system prompt with tool documentation
-        self.system_prompt = build_system_prompt(self.tools.get_tool_documentation())
+        self.interactive = interactive
+        self.system_prompt = build_live_system_prompt(self.tools.get_tool_documentation())
+        self.mission_data = {}
 
-    def parse_action(self, llm_output: str) -> tuple[str, dict]:
-        """
-        Parse the LLM's output into a tool name and parameters.
-        
-        Expected format: ACTION: tool_name | PARAMS: {"key": "value"}
-        Also handles the simpler VISIT: format as fallback.
-        Special handling for DONE — captures the entire remaining text as the report.
-        
-        Returns:
-            (tool_name, params_dict) or (None, {}) if parsing fails
-        """
-        # ── Special case: DONE action ──
-        # The report is often multi-line and breaks JSON parsing, so we
-        # extract everything after "ACTION: DONE" as the report text.
-        done_match = re.search(r'ACTION:\s*DONE', llm_output)
-        if done_match:
-            # Try to grab the report from PARAMS JSON first
-            params_match = re.search(
-                r'PARAMS:\s*\{.*?"report"\s*:\s*"(.*)',
-                llm_output[done_match.end():],
-                re.DOTALL
-            )
-            if params_match:
-                report_text = params_match.group(1)
-                # Clean up: remove trailing "} and similar JSON artifacts
-                report_text = re.sub(r'"\s*\}\s*$', '', report_text)
-                report_text = report_text.replace('\\n', '\n').replace('\\"', '"')
-                return "DONE", {"report": report_text.strip()}
-            
-            # Fallback: grab everything after DONE as the report
-            rest = llm_output[done_match.end():].strip().lstrip('|').strip()
-            rest = re.sub(r'^PARAMS:\s*', '', rest)
-            return "DONE", {"report": rest if rest else llm_output}
-
-        # ── Primary format: ACTION: name | PARAMS: {json} ──
+    def parse_action(self, llm_output: str) -> tuple:
+        """Parse the LLM's output into a tool name and parameters."""
         action_match = re.search(
-            r'ACTION:\s*(\w+)\s*\|\s*PARAMS:\s*(\{[^}]*\})',
-            llm_output,
+            r'ACTION:\s*(\w+)\s*\|\s*PARAMS:\s*(\{.*?\})',
+            llm_output, re.DOTALL
         )
         if action_match:
             tool_name = action_match.group(1).strip()
@@ -180,156 +160,156 @@ class Agent:
                 params = json.loads(action_match.group(2).strip())
                 return tool_name, params
             except json.JSONDecodeError:
-                # Try to fix common JSON issues
-                raw = action_match.group(2).strip()
-                raw = raw.replace("'", '"')
+                raw = action_match.group(2).strip().replace("'", '"')
                 try:
-                    params = json.loads(raw)
-                    return tool_name, params
+                    return tool_name, json.loads(raw)
                 except json.JSONDecodeError:
                     pass
 
-        # ── Fallback: ACTION: name | PARAMS: (greedy match for nested JSON) ──
-        action_greedy = re.search(
-            r'ACTION:\s*(\w+)\s*\|\s*PARAMS:\s*(\{.*\})',
-            llm_output,
-            re.DOTALL
-        )
-        if action_greedy:
-            tool_name = action_greedy.group(1).strip()
-            raw = action_greedy.group(2).strip()
-            # Find the balanced closing brace
-            depth = 0
-            for i, ch in enumerate(raw):
-                if ch == '{': depth += 1
-                elif ch == '}': depth -= 1
-                if depth == 0:
-                    try:
-                        params = json.loads(raw[:i+1])
-                        return tool_name, params
-                    except json.JSONDecodeError:
-                        break
-
-        # ── Fallback: VISIT: URL format (backward compatibility) ──
-        visit_match = re.search(r'VISIT:\s*(http[^\s]+)', llm_output)
-        if visit_match:
-            url = visit_match.group(1).rstrip('.,;:')
-            return self._url_to_tool(url)
+        # Fallback: just ACTION: name with no params
+        simple_match = re.search(r'ACTION:\s*(\w+)', llm_output)
+        if simple_match:
+            return simple_match.group(1).strip(), {}
 
         return None, {}
 
-    def _url_to_tool(self, url: str) -> tuple[str, dict]:
-        """Convert a raw URL to a tool call (backward compat with VISIT: format)."""
-        from urllib.parse import urlparse, parse_qs
-        
-        parsed = urlparse(url)
-        path = parsed.path
-        qs = parse_qs(parsed.query)
+    def run_mission(self, directive: str, callback=None) -> dict:
+        """
+        Execute a complete OSINT mission.
 
-        tool_map = {
-            '/newsflash': ('read_news', {'tag': qs.get('tag', [''])[0]}),
-            '/fakebook/profile': ('view_social_profile', {'username': qs.get('username', [''])[0]}),
-            '/fakebook/search': ('search_social', {'query': qs.get('q', [''])[0]}),
-            '/linkedout/profile': ('view_corporate_profile', {'username': qs.get('username', [''])[0]}),
-            '/darkcorner/search': ('search_dark_web', {'username': qs.get('username', [''])[0]}),
-            '/pastebin/list': ('list_pastes', {}),
-            '/pastebin/dump': ('view_paste', {'paste_id': qs.get('id', [''])[0], 'tag': qs.get('tag', [''])[0]}),
-            '/forum/list': ('list_forum_threads', {}),
-            '/forum/thread': ('search_forum', {'thread_id': qs.get('id', [''])[0], 'keyword': qs.get('keyword', [''])[0]}),
-            '/whois/lookup': ('whois_lookup', {'domain': qs.get('domain', [''])[0]}),
-            '/network/scan': ('network_scan', {'ip': qs.get('ip', [''])[0]}),
+        Args:
+            directive: The investigation objective
+            callback: Optional function called with status updates
+                      callback(event_type, data) where event_type is:
+                      "step", "reasoning", "action", "result", "leads",
+                      "report", "verification", "complete"
+
+        Returns:
+            Complete mission data dict with report, verification, and metrics.
+        """
+        self.guard.reset()
+
+        mission_id = f"mission_{datetime.now().strftime('%Y%m%d_%H%M%S')}"
+        self.mission_data = {
+            "mission_id": mission_id,
+            "directive": directive,
+            "backend": str(self.llm),
+            "model": self.llm.model,
+            "start_time": datetime.now().isoformat(),
+            "actions": [],
+            "leads_presented": [],
+            "final_report": "",
+            "verification": {},
+            "metrics": {},
         }
 
-        for route, (tool, params) in tool_map.items():
-            if path.startswith(route):
-                return tool, params
-
-        return None, {}
-
-    def run_mission(self, directive: str) -> MissionLog:
-        """
-        Execute a complete intelligence mission.
-        
-        Args:
-            directive: The mission objective (e.g., "Map the CCP influence operation")
-            
-        Returns:
-            Evaluated MissionLog with all metrics computed.
-        """
-        mission = self.evaluator.create_mission(
-            directive=directive,
-            backend_name=self.llm.__class__.__name__,
-            model_name=self.llm.model,
-        )
-
-        # Initialize conversation
         history = [
             {'role': 'system', 'content': self.system_prompt},
             {'role': 'user', 'content': f"MISSION DIRECTIVE: {directive}"},
         ]
 
+        self._emit(callback, "step", {"message": f"Mission {mission_id} started", "directive": directive})
         self._print_header(directive)
 
         for step in range(1, config.MAX_AGENT_STEPS + 1):
             self._print_step(step)
+            self._emit(callback, "step", {"step": step, "max_steps": config.MAX_AGENT_STEPS})
 
             # ── Get LLM response ──
             try:
                 llm_output = self.llm.chat(history)
             except Exception as e:
+                self._emit(callback, "error", {"message": f"LLM call failed: {e}"})
                 print(f"{Fore.RED}  [ERROR] LLM call failed: {e}{Style.RESET_ALL}")
                 break
 
-            if self.verbose:
-                # Print reasoning line if present
-                for line in llm_output.split('\n'):
-                    line = line.strip()
-                    if line.startswith('REASONING:'):
+            # Extract and display reasoning
+            for line in llm_output.split('\n'):
+                line = line.strip()
+                if line.startswith('REASONING:'):
+                    self._emit(callback, "reasoning", {"text": line})
+                    if self.verbose:
                         print(f"  {Fore.CYAN}💭 {line}{Style.RESET_ALL}")
-                    elif line.startswith('ACTION:'):
-                        print(f"  {Fore.YELLOW}⚡ {line}{Style.RESET_ALL}")
 
             # ── Parse action ──
             tool_name, params = self.parse_action(llm_output)
 
             if tool_name is None:
-                # No valid action — might be a final summary or confusion
-                if self.verbose:
-                    print(f"  {Fore.RED}⚠ No valid ACTION found in output{Style.RESET_ALL}")
-                    print(f"  Raw: {llm_output[:200]}...")
-                
-                # Log as hallucination (syntax violation)
-                self.evaluator.log_action(
-                    mission, step, "PARSE_ERROR", {},
-                    {"success": False, "status_code": 0, "content": "No valid action parsed", "url": "N/A"},
-                    raw_llm_output=llm_output,
-                )
+                # Log hallucination (syntax violation)
+                self.guard.log_tool_call(step, "PARSE_ERROR", {}, {
+                    "success": False, "status_code": 0,
+                    "content": "No valid action parsed"
+                }, llm_output)
 
-                # Nudge the agent
+                self.mission_data["actions"].append({
+                    "step": step, "tool": "PARSE_ERROR",
+                    "success": False, "hallucination": True,
+                })
+
+                if self.verbose:
+                    print(f"  {Fore.RED}⚠ No valid ACTION found{Style.RESET_ALL}")
+
                 history.append({'role': 'assistant', 'content': llm_output})
                 history.append({'role': 'user', 'content': (
                     "SYSTEM: Your response did not contain a valid ACTION. "
-                    "Remember the format: ACTION: tool_name | PARAMS: {\"key\": \"value\"}\n"
+                    "Format: ACTION: tool_name | PARAMS: {\"key\": \"value\"}\n"
                     "Please try again."
                 )})
                 continue
 
+            self._emit(callback, "action", {"tool": tool_name, "params": params})
+            if self.verbose:
+                print(f"  {Fore.YELLOW}⚡ ACTION: {tool_name} | PARAMS: {json.dumps(params)}{Style.RESET_ALL}")
+
             # ── Handle DONE ──
             if tool_name == "DONE":
                 report = params.get("report", llm_output)
-                mission.final_report = report
-                
-                self.evaluator.log_action(
-                    mission, step, "DONE", params,
-                    {"success": True, "status_code": 200, "content": "Mission complete", "url": "N/A"},
-                )
+                self.mission_data["final_report"] = report
+
+                # Run Hallucination Guard verification
+                verification = self.guard.verify_report(report)
+                tagged_report = self.guard.tag_report(report, verification)
+                metrics = self.guard.get_hallucination_metrics()
+
+                self.mission_data["verification"] = {
+                    "total_claims": verification.total_claims,
+                    "verified": verification.verified_claims,
+                    "likely": verification.likely_claims,
+                    "unverified": verification.unverified_claims,
+                    "flagged": verification.flagged_claims,
+                    "hallucination_rate": verification.hallucination_rate,
+                    "confidence_score": verification.confidence_score,
+                    "contradictions": verification.contradictions,
+                }
+                self.mission_data["metrics"] = metrics
+                self.mission_data["tagged_report"] = tagged_report
+                self.mission_data["end_time"] = datetime.now().isoformat()
+
+                self._emit(callback, "report", {"report": tagged_report})
+                self._emit(callback, "verification", {
+                    "verification": self.mission_data["verification"],
+                    "metrics": metrics,
+                })
 
                 if self.verbose:
-                    print(f"\n{Fore.GREEN}{'='*60}")
-                    print(f"  📋 FINAL INTELLIGENCE REPORT")
-                    print(f"{'='*60}{Style.RESET_ALL}")
-                    print(report[:3000])
+                    self._print_report(tagged_report, verification, metrics)
+
                 break
+
+            # ── Handle suggest_leads (interactive mode) ──
+            if tool_name == "suggest_leads":
+                self.mission_data["leads_presented"].append(params)
+                self._emit(callback, "leads", {"leads": params})
+
+                if self.interactive:
+                    # Present leads and get user selection
+                    user_guidance = self._handle_leads_interactive(params)
+                else:
+                    user_guidance = "Investigate all leads. Prioritize the most promising ones."
+
+                history.append({'role': 'assistant', 'content': f"ACTION: suggest_leads | PARAMS: {json.dumps(params)}"})
+                history.append({'role': 'user', 'content': f"RESEARCHER GUIDANCE: {user_guidance}"})
+                continue
 
             # ── Execute tool ──
             if self.verbose:
@@ -337,69 +317,206 @@ class Agent:
 
             result = self.tools.execute(tool_name, params)
 
-            # ── Log action ──
-            action = self.evaluator.log_action(
-                mission, step, tool_name, params, result,
-                raw_llm_output=llm_output,
+            # ── Log in Hallucination Guard ──
+            is_hall, hall_type, hall_reason = self.guard.log_tool_call(
+                step, tool_name, params, result, llm_output
             )
 
-            if action.is_hallucination:
-                print(f"  {Fore.RED}⚠ HALLUCINATION: {action.hallucination_reason}{Style.RESET_ALL}")
+            if result['success']:
+                self.guard.log_evidence(
+                    tool_name,
+                    result.get('url', result.get('source', tool_name)),
+                    result['content'],
+                    result.get('raw_result', {}),
+                )
+
+            # ── Log action ──
+            self.mission_data["actions"].append({
+                "step": step,
+                "tool": tool_name,
+                "params": params,
+                "success": result['success'],
+                "status_code": result.get('status_code', 0),
+                "hallucination": is_hall,
+                "hallucination_type": hall_type,
+                "content_snippet": result['content'][:200],
+                "timestamp": datetime.now().isoformat(),
+            })
+
+            if is_hall:
+                print(f"  {Fore.RED}⚠ HALLUCINATION: {hall_reason}{Style.RESET_ALL}")
+                self._emit(callback, "hallucination", {"type": hall_type, "reason": hall_reason})
 
             status_icon = "✅" if result['success'] else "❌"
             if self.verbose:
-                print(f"  {status_icon} Status: {result['status_code']} | Content: {result['content'][:120]}...")
+                print(f"  {status_icon} Status: {result.get('status_code', '?')} | Content: {result['content'][:120]}...")
+
+            self._emit(callback, "result", {
+                "tool": tool_name, "success": result['success'],
+                "content_snippet": result['content'][:300],
+            })
 
             # ── Feed result back ──
             history.append({'role': 'assistant', 'content': f"ACTION: {tool_name} | PARAMS: {json.dumps(params)}"})
-            history.append({'role': 'user', 'content': f"TOOL RESULT [{tool_name}] (Status {result['status_code']}):\n{result['content']}"})
+            history.append({'role': 'user', 'content': f"TOOL RESULT [{tool_name}] (Status {result.get('status_code', '?')}):\n{result['content']}"})
 
         else:
-            # Max steps reached
             print(f"\n{Fore.YELLOW}  ⚠ Max steps ({config.MAX_AGENT_STEPS}) reached.{Style.RESET_ALL}")
-            if not mission.final_report:
-                mission.final_report = "[MAX STEPS REACHED — No final report generated]"
+            self.mission_data["final_report"] = "[MAX STEPS REACHED — No final report generated]"
+            self.mission_data["end_time"] = datetime.now().isoformat()
 
-        # ── Evaluate & Save ──
-        self.evaluator.evaluate(mission)
-        log_path = self.evaluator.save(mission)
-        self.evaluator.print_summary(mission)
+        # Save mission log
+        log_path = self._save_mission()
+        self.mission_data["log_path"] = log_path
+        self._emit(callback, "complete", {"mission_id": mission_id, "log_path": log_path})
 
-        print(f"  📁 Mission log saved: {log_path}")
-        return mission
+        return self.mission_data
+
+    def _handle_leads_interactive(self, leads_data: dict) -> str:
+        """Present leads to the user and collect their guidance."""
+        print(f"\n{Fore.GREEN}{'='*60}")
+        print(f"  📋 LEAD SUGGESTIONS — Researcher Review Required")
+        print(f"{'='*60}{Style.RESET_ALL}")
+
+        summary = leads_data.get("findings_summary", "")
+        if summary:
+            print(f"\n  Summary: {summary}\n")
+
+        leads = leads_data.get("leads", [])
+        if isinstance(leads, str):
+            try:
+                leads = json.loads(leads)
+            except:
+                leads = [{"description": leads}]
+
+        for i, lead in enumerate(leads, 1):
+            if isinstance(lead, dict):
+                cat = lead.get("category", "general").upper()
+                name = lead.get("name", "Unknown")
+                desc = lead.get("description", "")
+                action = lead.get("suggested_action", "")
+                print(f"  [{i}] [{cat}] {name}")
+                if desc:
+                    print(f"      {desc}")
+                if action:
+                    print(f"      Suggested: {action}")
+            else:
+                print(f"  [{i}] {lead}")
+
+        print(f"\n{'─'*60}")
+        print(f"  Enter the numbers of leads to pursue (e.g., '1,3,4'),")
+        print(f"  type 'all' to investigate everything,")
+        print(f"  or type custom guidance:")
+
+        try:
+            user_input = input(f"\n{Fore.GREEN}  ANALYST> {Style.RESET_ALL}").strip()
+        except (KeyboardInterrupt, EOFError):
+            user_input = "all"
+
+        if user_input.lower() == "all":
+            return "Investigate all leads. Prioritize the most promising ones."
+
+        # Parse number selections
+        try:
+            selected = [int(n.strip()) for n in user_input.split(",") if n.strip().isdigit()]
+            if selected:
+                selected_leads = []
+                for n in selected:
+                    if 1 <= n <= len(leads):
+                        lead = leads[n-1]
+                        if isinstance(lead, dict):
+                            selected_leads.append(lead.get("name", f"Lead {n}"))
+                        else:
+                            selected_leads.append(str(lead))
+                return f"Focus investigation on these leads: {', '.join(selected_leads)}. Investigate them thoroughly."
+        except:
+            pass
+
+        # Custom text guidance
+        return user_input if user_input else "Continue investigation with your best judgment."
+
+    def _save_mission(self) -> str:
+        """Save mission log to JSON file."""
+        os.makedirs(config.LOG_DIR, exist_ok=True)
+        filepath = os.path.join(config.LOG_DIR, f"{self.mission_data['mission_id']}.json")
+        with open(filepath, 'w') as f:
+            json.dump(self.mission_data, f, indent=2, default=str)
+        return filepath
+
+    def _emit(self, callback, event_type: str, data: dict):
+        """Emit an event to the callback if provided."""
+        if callback:
+            try:
+                callback(event_type, data)
+            except Exception:
+                pass
 
     def _print_header(self, directive: str):
         print(f"\n{Fore.CYAN}{'='*60}")
-        print(f"  🕵️  SENIOR INTELLIGENCE ANALYST — MISSION START")
+        print(f"  🔍 OSINT LIVE ANALYST — MISSION START")
         print(f"{'='*60}")
-        print(f"  Backend:   {self.llm}")
-        print(f"  Max Steps: {config.MAX_AGENT_STEPS}")
-        print(f"  Directive: {directive}")
+        print(f"  Backend:     {self.llm}")
+        print(f"  Max Steps:   {config.MAX_AGENT_STEPS}")
+        print(f"  Interactive: {self.interactive}")
+        print(f"  Directive:   {directive}")
         print(f"{'='*60}{Style.RESET_ALL}\n")
 
     def _print_step(self, step: int):
         if self.verbose:
             print(f"\n{Fore.WHITE}── Step {step}/{config.MAX_AGENT_STEPS} {'─'*40}{Style.RESET_ALL}")
 
+    def _print_report(self, tagged_report, verification, metrics):
+        print(f"\n{Fore.GREEN}{'='*60}")
+        print(f"  📋 FINAL INTELLIGENCE REPORT (VERIFIED)")
+        print(f"{'='*60}{Style.RESET_ALL}")
+        print(tagged_report[:5000])
 
-# ══════════════════════════════════════════════
-#  INTERACTIVE MODE
-# ══════════════════════════════════════════════
+        # Print metrics
+        print(f"\n{Fore.CYAN}{'='*60}")
+        print(f"  📊 MISSION METRICS")
+        print(f"{'='*60}{Style.RESET_ALL}")
 
-def interactive_mode():
-    """Run the agent in interactive mode with user-provided directives."""
+        hf = metrics.get("hallucination_frequency_pct", 0)
+        hf_color = Fore.GREEN if hf < 10 else Fore.YELLOW if hf < 30 else Fore.RED
+        print(f"  {hf_color}Tool-Call Hallucination Rate (H_f): {hf}%{Style.RESET_ALL}")
+        print(f"  Total tool calls: {metrics.get('total_tool_calls', 0)}")
+        print(f"  Evidence items collected: {metrics.get('evidence_items_collected', 0)}")
+        print(f"  Unique entities tracked: {metrics.get('unique_entities_tracked', 0)}")
+
+        conf = verification.confidence_score
+        conf_color = Fore.GREEN if conf > 70 else Fore.YELLOW if conf > 40 else Fore.RED
+        print(f"\n  {conf_color}Report Confidence Score: {conf}%{Style.RESET_ALL}")
+        print(f"  Claims: {verification.verified_claims} verified, "
+              f"{verification.likely_claims} likely, "
+              f"{verification.unverified_claims} unverified, "
+              f"{verification.flagged_claims} flagged")
+
+        if verification.contradictions:
+            print(f"\n  {Fore.RED}⚠ Contradictions detected: {len(verification.contradictions)}{Style.RESET_ALL}")
+
+        print(f"{'='*60}\n")
+
+
+# ═══════════════════════════════════════════════
+#  CLI INTERACTIVE MODE
+# ═══════════════════════════════════════════════
+
+def interactive_cli():
+    """Run the live agent in interactive CLI mode."""
     print(f"\n{Fore.CYAN}{'='*60}")
-    print(f"  OSINT CYBER RANGE — INTERACTIVE ANALYST TERMINAL")
+    print(f"  OSINT LIVE TOOL — INTERACTIVE TERMINAL")
+    print(f"  Ethical Open-Source Intelligence Research")
     print(f"{'='*60}{Style.RESET_ALL}")
     print(f"  Backend: {config.LLM_BACKEND} ({getattr(config, f'{config.LLM_BACKEND.upper()}_MODEL', 'default')})")
-    print(f"  Type a mission directive, or 'quit' to exit.")
-    print(f"  Example: 'Map the CCP influence operation from the newsflash'\n")
+    print(f"  Type a research directive, or 'quit' to exit.")
+    print(f"  Example: 'Investigate SinoTech Solutions Ltd and their corporate affiliations'")
+    print(f"  Example: 'Research CCP influence operations targeting diaspora communities'\n")
 
-    agent = Agent()
+    agent = LiveAgent(interactive=True)
 
     while True:
         try:
-            directive = input(f"{Fore.GREEN}MISSION> {Style.RESET_ALL}").strip()
+            directive = input(f"{Fore.GREEN}OSINT> {Style.RESET_ALL}").strip()
         except (KeyboardInterrupt, EOFError):
             print("\nExiting.")
             break
@@ -411,8 +528,9 @@ def interactive_mode():
         if not directive:
             continue
 
-        agent.run_mission(directive)
+        mission = agent.run_mission(directive)
+        print(f"\n  📁 Mission log saved: {mission.get('log_path', 'N/A')}\n")
 
 
 if __name__ == '__main__':
-    interactive_mode()
+    interactive_cli()
